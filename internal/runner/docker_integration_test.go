@@ -64,7 +64,7 @@ func TestDockerIntegrationService(t *testing.T) {
 	ctx := t.Context()
 	net := "cisid-it-" + strings.ToLower(rand.Text()[:8])
 
-	require.NoError(t, r.CreateNetwork(ctx, net))
+	require.NoError(t, r.CreateNetwork(ctx, net, nil))
 	t.Cleanup(func() { assert.NoError(t, r.RemoveNetwork(context.Background(), net)) })
 
 	id, err := r.StartService(ctx, Service{
@@ -87,6 +87,49 @@ PGPASSWORD=test psql -h db -U postgres -tAc 'select 40 + 2'`},
 	require.NoError(t, err)
 	require.Equal(t, 0, code, "stderr: %s", stderr.String())
 	assert.Equal(t, "42\n", stdout.String(), "the step reaches the service by name")
+}
+
+// What an agent that was killed leaves behind is found by its labels and
+// removed, running or not; another agent's is left alone.
+func TestDockerIntegrationSweep(t *testing.T) {
+	r := newDockerRunner(t)
+	fleet := "it-" + strings.ToLower(rand.Text()[:8])
+	labels := func(job string) map[string]string { return map[string]string{LabelFleet: fleet, LabelJob: job} }
+
+	start := func(job string) (net, volume string, exec *Execution) {
+		name := "cisid-it-" + job + "-" + strings.ToLower(rand.Text()[:8])
+		require.NoError(t, r.CreateNetwork(t.Context(), name, labels(job)))
+		exec, err := r.Start(t.Context(), Step{
+			Image: "alpine:3.22", Cmd: []string{"sleep", "300"}, Network: name, Labels: labels(job),
+			Mounts: []Mount{{Type: MountVolume, Source: name, Target: "/workspace", Labels: labels(job)}},
+		})
+		require.NoError(t, err)
+		return name, name, exec
+	}
+	_, _, killed := start("1")
+	_, _, other := start("2")
+	t.Cleanup(func() {
+		_, err := r.Sweep(context.Background(), map[string]string{LabelFleet: fleet})
+		assert.NoError(t, err)
+	})
+
+	swept, err := r.Sweep(t.Context(), labels("1"))
+	require.NoError(t, err)
+	assert.Equal(t, Swept{Containers: 1, Networks: 1, Volumes: 1}, swept)
+	select {
+	case <-killed.done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the swept container still runs")
+	}
+	select {
+	case <-other.done:
+		t.Fatal("another job's container was swept too")
+	default:
+	}
+
+	swept, err = r.Sweep(t.Context(), labels("1"))
+	require.NoError(t, err)
+	assert.False(t, swept.Any(), "nothing is left")
 }
 
 func TestDockerIntegrationMemoryLimit(t *testing.T) {

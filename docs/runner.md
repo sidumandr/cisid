@@ -61,7 +61,7 @@ Start ─► ImagePull ─► ContainerCreate ─► ContainerStart ─► Conta
 - **Exit code:** A non-zero exit code is not an error: the call returns `(code, nil)`. An error is returned only when the runner itself fails. In that case the exit code is `-1`.
 - **Timeout:** The container gets `SIGTERM`, then `SIGKILL` when the grace period (10 s by default, `WithStopGracePeriod`) runs out. Logs written during shutdown are kept.
 - **Cancellation:** The stop and remove calls use a context derived with `context.WithoutCancel`. So cleanup still happens after cancellation. Unread logs are cut off, and readers get an error instead of hanging.
-- **Cleanup:** Every container carries the `io.cisid.managed=true` label and is removed when the work is done.
+- **Cleanup:** Every container carries the `io.cisid.managed=true` label and is removed when the work is done. `Step.Labels`, `Service.Labels` and `CreateNetwork` add labels of the caller's own, and `Sweep` removes the containers (running ones too), networks and volumes that carry all of the given labels. The agent uses it for what a crash left behind ([agent.md](agent.md)).
 
 ## Errors
 

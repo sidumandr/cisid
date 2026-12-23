@@ -49,7 +49,7 @@ Her mesaj bir JSON zarfıdır. Tipler `pkg/models/protocol.go` dosyasındadır.
 | `ack` | server → agent | `{"id":17}`. 17 ve öncesindeki bütün mesajlar işlendi |
 | `server_closing` | server → agent | `{}`. Server kapanıyor: agent göndermeyi bırakır ve bağlantıyı kendisi kapatır (bkz. [hub.md](hub.md#graceful-shutdown)) |
 
-`seq` her job içinde 1'den başlar ve her log parçasında bir artar. Server sıralamayı ve kayıp parçaları (boşlukları) bununla tespit edebilir.
+`seq` her job içinde 1'den başlar ve gönderilme sırasıyla her log parçasında bir artar. `data` bir adımın çıktısından bir parçadır, genellikle birçok satır içerir: çıktı, gönderilmeden önce en fazla 200 ms ya da 8 KiB boyunca biriktirilir.
 
 ## Job yürütme
 
@@ -59,6 +59,7 @@ Her mesaj bir JSON zarfıdır. Tipler `pkg/models/protocol.go` dosyasındadır.
 - Atamada servis varsa agent önce job'a özel bir Docker ağı oluşturur ve servisleri bu ağda, adlarını host adı olarak kullanarak başlatır. Adımlar aynı ağda çalışır. Job bitince servisler ve ağ silinir ([pipeline.md](pipeline.md#servisler)).
 - Adımlar sırayla çalışır ve ilk başarısız adımda durulur.
 - Her job'a özel bir Docker volume oluşturulur (`cisid-job-<id>-<rastgele>`). Volume tüm adımlarda `/workspace` yoluna bağlanır ve çalışma dizini olarak kullanılır. Job bitince volume silinir.
+- Container'lar, ağlar ve workspace volume'ları `io.cisid.fleet` (server adresinin ve token'ın özeti), `io.cisid.agent` ve `io.cisid.job` etiketlerini taşır. Öldürülen bir agent (elektrik kesintisi, `SIGKILL`) temizlik yapamaz ve adımı hâlâ çalışıyor olabilir. Bu yüzden agent, bağlanmadan önce Docker makinesinde kendi filosunu ve adını taşıyan her şeyi, bir job başlamadan önce de o job'un filodaki herhangi bir agent'tan kalan eski çalışmasını siler. Böylece deploy gibi bir adım, aynı makinede kendi eski kopyasıyla yan yana çalışmaz. Aynı Docker makinesindeki agent'lara farklı adlar verin.
 - Komutlar tek bir shell script olarak çalıştırılır: `/bin/sh -c "set -ex\n<komutlar>"`. Böylece ilk hatalı komutta durulur ve her komut çalışmadan önce stderr'a yazılır.
 - Adımın istediği secret'lar ortam değişkeni olarak eklenir ve adımın çıktısında `***` ile maskelenir ([secrets.md](secrets.md#loglarda-maskeleme)).
 - Her adıma şu ortam değişkenleri eklenir: `CI=true`, `CISID=true`, `CISID_JOB_ID`, `CISID_STEP`. Bunları adımın kendi `env` alanı ezemez.
@@ -77,8 +78,9 @@ Her mesaj bir JSON zarfıdır. Tipler `pkg/models/protocol.go` dosyasındadır.
 - Bağlantı koparsa ya da kurulamazsa agent **exponential backoff + jitter** ile tekrar dener. Bekleme süresi 1 sn'den başlar, her denemede ikiye katlanır ve en fazla 1 dk olur. Gerçek bekleme `[d/2, d]` aralığında rastgele seçilir.
 - Başarılı bir bağlantıdan sonra backoff sıfırlanır.
 - Job'lar bağlantıya değil agent'ın yaşam süresine bağlıdır. Bağlantı koparsa çalışan job devam eder.
-- Giden mesajlar bağlantılar arasında yaşayan bir **outbox**'ta bekler. Outbox en fazla 4096 bekleyen ya da onaylanmamış mesaj tutar. Kopukluk sırasında üretilen loglar ve sonuçlar yeniden bağlanınca gönderilir.
-- Outbox dolarsa yeni **log** parçaları atılır, job yavaşlamaz ve atılan parçalar `seq` boşluğu olarak görünür. **Sonuç** mesajları atılmaz, yer açılmasını bekler.
+- Giden mesajlar bağlantılar arasında yaşayan bir **outbox**'ta bekler. Kopukluk sırasında üretilen loglar ve sonuçlar yeniden bağlanınca gönderilir.
+- Outbox en fazla 8 MiB **log** parçası tutar. Dolduğunda agent, server eski parçaları alana kadar adımın çıktısını okumayı bırakır. Hiçbir şey kaybolmaz ve adım yavaşlamaz: Docker, container'ın çıktısını okunana kadar diskte tutar. Bir adım ancak çıktısı okununca biter; server uzun süre yoksa çok log basan bir job onu bekler. Diğer mesajların (**sonuçlar**, adım değişiklikleri) yeri ayrıdır.
+- Bir adımın logu 10 MiB'a kadar eksiksiz saklanır. Bunun ötesinde basılanların son 1 MiB'ı saklanır, çünkü hatalar sonda görünür; `cisid:` ile başlayan bir satır ne kadarının çıkarıldığını söyler.
 
 ## Onaylı teslim
 
@@ -91,7 +93,7 @@ Her mesaj bir JSON zarfıdır. Tipler `pkg/models/protocol.go` dosyasındadır.
 - Sonucu henüz onaylanmamış job hello'da `running_job_id` olarak bildirilmeye devam eder.
 - Kapanışta `FlushTimeout` boyunca bütün mesajların **onaylanması** beklenir.
 
-`TestIntegrationLogsSurviveNetworkFailures`, 300 satırlık log akışı sırasında TCP bağlantısını üç kez keser ve her parçanın sırayla tam bir kez yazıldığını doğrular.
+`TestAgentSendsEveryLineOfABurst`, server başta hiçbir şeyi onaylamazken bir kerede 200.000 satır basar ve her byte'ın sırayla ulaştığını doğrular. `TestIntegrationLogsSurviveNetworkFailures`, 300 satırlık log akışı sırasında TCP bağlantısını üç kez keser ve her parçanın sırayla tam bir kez yazıldığını doğrular.
 
 ## Eşzamanlılık
 
@@ -128,6 +130,7 @@ Writer ve reader bir `errgroup` içinde çalışır. Biri hata verirse diğeri d
 
 ## Bilinen sınırlamalar
 
+- Başka bir Docker makinesinde ölen ve geri gelmeyen bir agent, adımını orada çalışır hâlde bırakır: job, lease dolunca başka yerde yeniden başlar ve eski adımı yalnızca o makinedeki bir agent durdurabilir.
 - Agent 5 dakikadan (lease) uzun süre bağlanamazsa job'u başka bir agent'a verilir. Geri döndüğünde ilk job'un sonucu atılır (bkz. [hub.md](hub.md#canlılık-ve-lease)).
 
 ## Önbellek volume'ları
@@ -159,7 +162,9 @@ Kubernetes'te Docker-in-Docker sidecar'ının verileri pod'la birlikte silinir. 
 | `TestAgentHelloReportsUndeliveredResult` | Sonucu gönderilememiş job, yeniden bağlanınca hello'da bildirilir |
 | `TestAgentClosesConnectionWhenServerDrains` | `server_closing` gelince agent temiz kapatır ve yeniden bağlanır |
 | `TestAgentResendsUnacknowledgedMessages` | Onaylanmamış log ve sonuç yeni bağlantıda aynı `id` ile tekrar gönderilir |
-| `TestOutbox*` | Kümülatif ack, outbox sınırı |
+| `TestOutbox*` | Kümülatif ack, dolu outbox'ta logların beklemesi |
+| `TestStepLog*` | Satırların biriktirilmesi, akış sırası, çok uzun logun başı ve sonu |
+| `TestAgentSweepsBeforeItStarts` | Ölen bir agent'tan kalanların bağlanmadan ve job başlamadan önce silinmesi |
 | `TestBackoff*` | Büyüme, üst sınır, overflow, jitter aralığı |
 | `TestDockerIntegrationJob` | Gerçek Docker: adımlar workspace paylaşır, exit kodu raporlanır |
 

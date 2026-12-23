@@ -228,8 +228,13 @@ func fakeGitHub(t *testing.T, extra ...string) (url string, statuses func() []gh
 	}
 }
 
-func (stepRunner) RemoveVolume(context.Context, string) error  { return nil }
-func (stepRunner) CreateNetwork(context.Context, string) error { return nil }
+func (stepRunner) RemoveVolume(context.Context, string) error { return nil }
+func (stepRunner) CreateNetwork(context.Context, string, map[string]string) error {
+	return nil
+}
+func (stepRunner) Sweep(context.Context, map[string]string) (runner.Swept, error) {
+	return runner.Swept{}, nil
+}
 func (stepRunner) RemoveNetwork(context.Context, string) error { return nil }
 func (stepRunner) StopService(context.Context, string) error   { return nil }
 func (stepRunner) StartService(_ context.Context, svc runner.Service) (string, error) {

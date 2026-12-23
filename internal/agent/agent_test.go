@@ -48,8 +48,19 @@ func (m *mockRunner) RemoveVolume(ctx context.Context, name string) error {
 	return m.Called(ctx, name).Error(0)
 }
 
-func (m *mockRunner) CreateNetwork(ctx context.Context, name string) error {
-	return m.Called(ctx, name).Error(0)
+func (m *mockRunner) CreateNetwork(ctx context.Context, name string, labels map[string]string) error {
+	return m.Called(ctx, name, labels).Error(0)
+}
+
+// Sweep finds nothing unless a test expects it.
+func (m *mockRunner) Sweep(ctx context.Context, labels map[string]string) (runner.Swept, error) {
+	for _, c := range m.ExpectedCalls {
+		if c.Method == "Sweep" {
+			args := m.Called(ctx, labels)
+			return args.Get(0).(runner.Swept), args.Error(1)
+		}
+	}
+	return runner.Swept{}, nil
 }
 
 func (m *mockRunner) RemoveNetwork(ctx context.Context, name string) error {
@@ -351,6 +362,9 @@ func TestNewValidatesConfig(t *testing.T) {
 func TestAgentRunsAssignedJob(t *testing.T) {
 	fs := newFakeServer(t)
 	r := &mockRunner{}
+	labels := map[string]string{
+		runner.LabelFleet: fleetID(Config{ServerURL: fs.url()}), runner.LabelAgent: "test-agent", runner.LabelJob: "42",
+	}
 
 	var workspace string
 	r.On("Run", mock.Anything, mock.MatchedBy(func(s runner.Step) bool {
@@ -370,7 +384,8 @@ func TestAgentRunsAssignedJob(t *testing.T) {
 				"CISID_STEP":          "clone",
 			},
 			WorkingDir: "/workspace",
-			Mounts:     []runner.Mount{{Type: runner.MountVolume, Source: workspace, Target: "/workspace"}},
+			Mounts:     []runner.Mount{{Type: runner.MountVolume, Source: workspace, Target: "/workspace", Labels: labels}},
+			Labels:     labels,
 			Timeout:    time.Minute,
 		}, s)
 		return true
@@ -739,37 +754,6 @@ func TestAgentResendsUnacknowledgedMessages(t *testing.T) {
 		testTimeout, 5*time.Millisecond, "acknowledged messages are forgotten")
 }
 
-func TestOutboxAck(t *testing.T) {
-	o := newOutbox(10)
-	for _, typ := range []models.MessageType{models.MsgJobLog, models.MsgJobLog, models.MsgJobResult} {
-		require.True(t, o.tryPut(models.Message{Type: typ}))
-	}
-	for range 3 {
-		o.take(<-o.ch)
-	}
-	assert.EqualValues(t, 3, o.pending.Load())
-
-	acked := o.ack(2)
-	assert.Len(t, acked, 2)
-	assert.EqualValues(t, 1, o.pending.Load())
-	assert.Equal(t, int64(3), o.unacked()[0].ID)
-
-	assert.Empty(t, o.ack(2), "acks are cumulative and idempotent")
-	assert.Len(t, o.ack(99), 1)
-	assert.Zero(t, o.pending.Load())
-}
-
-func TestOutboxDropsLogsWhenFull(t *testing.T) {
-	o := newOutbox(2)
-	require.True(t, o.tryPut(models.Message{Type: models.MsgJobLog}))
-	o.take(<-o.ch) // sent but unacknowledged still counts
-	require.True(t, o.tryPut(models.Message{Type: models.MsgJobLog}))
-
-	assert.False(t, o.tryPut(models.Message{Type: models.MsgJobLog}))
-	assert.EqualValues(t, 1, o.dropped.Load())
-	assert.EqualValues(t, 2, o.pending.Load())
-}
-
 func TestAgentCancelsRunningJob(t *testing.T) {
 	fs := newFakeServer(t)
 	r := &mockRunner{}
@@ -878,10 +862,12 @@ func TestAgentStartsServicesOnAJobNetwork(t *testing.T) {
 		defer mu.Unlock()
 		order = append(order, s)
 	}
-	r.On("CreateNetwork", mock.Anything, mock.MatchedBy(func(n string) bool { net = n; return strings.HasPrefix(n, "cisid-job-71-") })).
+	r.On("CreateNetwork", mock.Anything, mock.MatchedBy(func(n string) bool { net = n; return strings.HasPrefix(n, "cisid-job-71-") }),
+		mock.MatchedBy(func(l map[string]string) bool { return l[runner.LabelJob] == "71" })).
 		Run(func(mock.Arguments) { record("create network") }).Return(nil).Once()
 	r.On("StartService", mock.Anything, mock.MatchedBy(func(s runner.Service) bool {
-		return s.Name == "db" && s.Image == "postgres:18-alpine" && s.Network == net && s.Env["POSTGRES_PASSWORD"] == "test"
+		return s.Name == "db" && s.Image == "postgres:18-alpine" && s.Network == net && s.Env["POSTGRES_PASSWORD"] == "test" &&
+			s.Labels[runner.LabelJob] == "71"
 	})).Run(func(mock.Arguments) { record("start db") }).Return("svc-db", nil).Once()
 	r.On("Run", mock.Anything, mock.MatchedBy(func(s runner.Step) bool { return s.Network == net }), mock.Anything, mock.Anything).
 		Run(func(mock.Arguments) { record("run step") }).Return(0, nil).Once()
@@ -915,7 +901,7 @@ func TestAgentTracesJob(t *testing.T) {
 
 	fs := newFakeServer(t)
 	r := &mockRunner{}
-	r.On("CreateNetwork", mock.Anything, mock.Anything).Return(nil).Once()
+	r.On("CreateNetwork", mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
 	r.On("StartService", inSpan, mock.Anything).Return("svc-db", nil).Once()
 	r.On("Run", inSpan, image("alpine/git:2.52.0"), mock.Anything, mock.Anything).Return(0, nil).Once()
 	r.On("Run", inSpan, image("golang:1.27"), mock.Anything, mock.Anything).Return(2, nil).Once()
@@ -962,7 +948,7 @@ func TestAgentTracesJob(t *testing.T) {
 func TestAgentFailsJobWhenServiceDoesNotStart(t *testing.T) {
 	fs := newFakeServer(t)
 	r := &mockRunner{}
-	r.On("CreateNetwork", mock.Anything, mock.Anything).Return(nil).Once()
+	r.On("CreateNetwork", mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
 	r.On("StartService", mock.Anything, mock.MatchedBy(func(s runner.Service) bool { return s.Name == "db" })).Return("svc-db", nil).Once()
 	r.On("StartService", mock.Anything, mock.MatchedBy(func(s runner.Service) bool { return s.Name == "cache" })).
 		Return("", fmt.Errorf("%w: redis:nope: manifest unknown", runner.ErrImagePull)).Once()

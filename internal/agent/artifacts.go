@@ -54,7 +54,7 @@ func (s *syncWriter) Write(p []byte) (int, error) {
 // of the files to keep, and uploads each file in it as it arrives.
 func (a *Agent) collectArtifacts(ctx context.Context, job models.JobAssignment, i int, env *stepEnv, stderr io.Writer) (int, error) {
 	spec := job.Steps[i]
-	step := toRunnerStep(job.JobID, spec, env.workspace, env.network, env.caches)
+	step := toRunnerStep(job.JobID, spec, env)
 	step.Env["CISID_ARTIFACT_UPLOAD"] = "1"
 	log := &syncWriter{w: stderr}
 

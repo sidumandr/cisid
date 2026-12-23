@@ -49,7 +49,7 @@ Each message is a JSON envelope. The types are in `pkg/models/protocol.go`.
 | `ack` | server → agent | `{"id":17}`. All messages up to and including 17 are processed |
 | `server_closing` | server → agent | `{}`. The server is shutting down: the agent stops sending and closes the connection itself (see [hub.md](hub.md#graceful-shutdown)) |
 
-`seq` starts at 1 in each job and goes up by one with each log chunk. The server uses it to detect ordering and missing chunks (gaps).
+`seq` starts at 1 in each job and goes up by one with each log chunk, in the order they are sent. `data` is a piece of one step's output, usually many lines: output is gathered for up to 200 ms or 8 KiB before it is sent.
 
 ## Job execution
 
@@ -59,6 +59,7 @@ Each message is a JSON envelope. The types are in `pkg/models/protocol.go`.
 - If the assignment has services, the agent first creates a Docker network for the job and starts the services on that network, with their names as host names. Steps run on the same network. When the job ends, the services and the network are removed ([pipeline.md](pipeline.md#services)).
 - Steps run in order, and the job stops at the first failing step.
 - Each job gets its own Docker volume (`cisid-job-<id>-<random>`). The volume is mounted at `/workspace` in all steps and serves as the working directory. When the job ends, the volume is removed.
+- Containers, networks and workspace volumes carry the labels `io.cisid.fleet` (a digest of the server's address and token), `io.cisid.agent` and `io.cisid.job`. An agent that was killed (power loss, `SIGKILL`) could not clean up, and its step may still be running. So before it connects, an agent removes everything on its Docker host labelled with its fleet and its own name, and before a job starts, everything left from an earlier run of that job by any agent of the fleet. A step such as a deploy therefore never runs beside an old copy of itself on the same host. Give agents on one Docker host different names.
 - Commands run as a single shell script: `/bin/sh -c "set -ex\n<commands>"`. So the script stops at the first failing command, and each command is written to stderr before it runs.
 - The secrets a step asks for are added as environment variables and masked as `***` in the step's output ([secrets.md](secrets.md#masking-in-logs)).
 - Every step gets these environment variables: `CI=true`, `CISID=true`, `CISID_JOB_ID`, `CISID_STEP`. The step's own `env` field cannot override them.
@@ -77,8 +78,9 @@ Each message is a JSON envelope. The types are in `pkg/models/protocol.go`.
 - If the connection drops or cannot be established, the agent retries with **exponential backoff + jitter**. The wait starts at 1 s, doubles on each attempt and is capped at 1 min. The actual wait is picked at random in the range `[d/2, d]`.
 - The backoff resets after a successful connection.
 - Jobs are tied to the agent's lifetime, not to the connection. If the connection drops, the running job continues.
-- Outgoing messages wait in an **outbox** that lives across connections. The outbox holds at most 4096 pending or unacknowledged messages. Logs and results produced while disconnected are sent after the agent reconnects.
-- If the outbox is full, new **log** chunks are dropped. The job does not slow down, and the dropped chunks show up as `seq` gaps. **Result** messages are never dropped: they wait for space to free up.
+- Outgoing messages wait in an **outbox** that lives across connections. Logs and results produced while disconnected are sent after the agent reconnects.
+- The outbox holds up to 8 MiB of **log** chunks. When it is full, the agent stops reading the step's output until the server has taken older chunks. Nothing is lost and the step does not slow down: Docker keeps the container's output on disk until it is read. A step only ends once its output has been read, so with the server away for long, a very chatty job waits for it. Other messages (**results**, step changes) have room of their own.
+- A step's log is kept whole up to 10 MiB. Of what a step prints beyond that, the last 1 MiB is kept, since failures show at the end, and a line that starts with `cisid:` says how much was left out.
 
 ## Acknowledged delivery
 
@@ -91,7 +93,7 @@ Each message is a JSON envelope. The types are in `pkg/models/protocol.go`.
 - A job whose result is not yet acknowledged is still reported as `running_job_id` in the hello.
 - On shutdown, the agent waits up to `FlushTimeout` for all messages to be **acknowledged**.
 
-`TestIntegrationLogsSurviveNetworkFailures` cuts the TCP connection three times during a 300-line log stream and verifies that each chunk is written exactly once, in order.
+`TestAgentSendsEveryLineOfABurst` prints 200,000 lines at once while the server acknowledges nothing at first, and verifies that every byte arrives in order. `TestIntegrationLogsSurviveNetworkFailures` cuts the TCP connection three times during a 300-line log stream and verifies that each chunk is written exactly once, in order.
 
 ## Concurrency
 
@@ -128,6 +130,7 @@ Writer and reader run in an `errgroup`. If one fails, the other stops too.
 
 ## Known limitations
 
+- An agent that dies on another Docker host and does not come back leaves its step running there: the job starts again elsewhere after the lease, and only an agent on that host could stop the old step.
 - If an agent cannot connect for longer than 5 minutes (the lease), its job goes to another agent. When it comes back, the result of its original job is discarded (see [hub.md](hub.md#liveness-and-leases)).
 
 ## Cache volumes
@@ -159,7 +162,9 @@ On Kubernetes, the Docker-in-Docker sidecar's data is deleted with the pod. To k
 | `TestAgentHelloReportsUndeliveredResult` | A job whose result could not be sent is reported in the hello after reconnecting |
 | `TestAgentClosesConnectionWhenServerDrains` | On `server_closing` the agent closes cleanly and reconnects |
 | `TestAgentResendsUnacknowledgedMessages` | Unacknowledged logs and results are resent on the new connection with the same `id` |
-| `TestOutbox*` | Cumulative ack, outbox limit |
+| `TestOutbox*` | Cumulative acks, logs waiting while the outbox is full |
+| `TestStepLog*` | Gathering lines, the order of the streams, both ends of a very long log |
+| `TestAgentSweepsBeforeItStarts` | What a dead agent left is removed before connecting and before a job |
 | `TestBackoff*` | Growth, upper bound, overflow, jitter range |
 | `TestDockerIntegrationJob` | Real Docker: steps share the workspace, the exit code is reported |
 

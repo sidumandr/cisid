@@ -26,7 +26,8 @@ import (
 )
 
 // fakeRunner stands in for Docker. Each Run writes the step's commit SHA,
-// then lines more numbered lines, and exits with the next queued exit code;
+// then lines more numbered lines, each with pad at its end, and exits with
+// the next queued exit code;
 // if gate is set, Run first waits on it.
 type fakeRunner struct {
 	mu      sync.Mutex
@@ -35,6 +36,7 @@ type fakeRunner struct {
 	gate    chan struct{}
 	started chan struct{}
 	lines   int
+	pad     string
 }
 
 func (r *fakeRunner) Run(ctx context.Context, step runner.Step, stdout, stderr io.Writer) (int, error) {
@@ -49,7 +51,7 @@ func (r *fakeRunner) Run(ctx context.Context, step runner.Step, stdout, stderr i
 
 	_, _ = io.WriteString(stdout, "checked out "+step.Env["CISID_COMMIT_SHA"]+"\n")
 	for i := range lines {
-		_, _ = fmt.Fprintf(stdout, "line %03d\n", i+1)
+		_, _ = fmt.Fprintf(stdout, "line %03d%s\n", i+1, r.pad)
 		time.Sleep(2 * time.Millisecond)
 	}
 	if started != nil {
@@ -66,8 +68,14 @@ func (r *fakeRunner) Run(ctx context.Context, step runner.Step, stdout, stderr i
 	return code, nil
 }
 
-func (r *fakeRunner) RemoveVolume(context.Context, string) error  { return nil }
-func (r *fakeRunner) CreateNetwork(context.Context, string) error { return nil }
+func (r *fakeRunner) RemoveVolume(context.Context, string) error { return nil }
+func (r *fakeRunner) CreateNetwork(context.Context, string, map[string]string) error {
+	return nil
+}
+
+func (r *fakeRunner) Sweep(context.Context, map[string]string) (runner.Swept, error) {
+	return runner.Swept{}, nil
+}
 func (r *fakeRunner) RemoveNetwork(context.Context, string) error { return nil }
 func (r *fakeRunner) StopService(context.Context, string) error   { return nil }
 func (r *fakeRunner) StartService(_ context.Context, svc runner.Service) (string, error) {
@@ -331,7 +339,8 @@ func (p *tcpProxy) cut() {
 
 func TestIntegrationLogsSurviveNetworkFailures(t *testing.T) {
 	const lines = 300
-	r := &fakeRunner{lines: lines}
+	// Lines long enough that every other one goes out in a message.
+	r := &fakeRunner{lines: lines, pad: strings.Repeat(".", 4<<10)}
 	s := newSystem(t, r)
 	const sha = "5555555555555555555555555555555555555555"
 
@@ -353,11 +362,17 @@ func TestIntegrationLogsSurviveNetworkFailures(t *testing.T) {
 
 	logs, err := s.store.JobLogs(t.Context(), id)
 	require.NoError(t, err)
-	require.Len(t, logs, lines+1, "no log chunk is lost")
+	assert.Greater(t, len(logs), lines/3)
+	var got, want strings.Builder
 	for i, l := range logs {
 		require.Equal(t, int64(i+1), l.Seq, "chunks are contiguous")
+		got.WriteString(l.Data)
 	}
-	assert.Equal(t, fmt.Sprintf("line %03d\n", lines), logs[lines].Data)
+	want.WriteString("checked out " + sha + "\n")
+	for i := range lines {
+		fmt.Fprintf(&want, "line %03d%s\n", i+1, r.pad)
+	}
+	assert.True(t, want.String() == got.String(), "no output is lost, doubled or out of order: got %d of %d bytes", got.Len(), want.Len())
 }
 
 func TestIntegrationCancelRunningJob(t *testing.T) {

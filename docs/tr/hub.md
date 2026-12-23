@@ -74,7 +74,7 @@ Bütün zamanlar veritabanının saatine göre hesaplanır (`now()`). Server'lar
 
 ## Bilinen sınırlamalar
 
-- Her log parçası ayrı bir `INSERT` ile yazılır. Yoğun log üreten job'larda toplu yazma (batch) gerekebilir.
+- Her log parçası ayrı bir `INSERT` ile yazılır. Agent'lar satırları 8 KiB'a kadar parçalarda biriktirir, yani 200.000 satır yaklaşık bin yazma demektir.
 - Birden fazla server kopyasında, bir kopyaya gelen job'u başka kopyaya bağlı agent'lar ancak o kopyanın bir sonraki yoklamasında (en fazla 5 saniye) alır. Uyandırma yalnızca job'un geldiği kopyada anında olur.
 
 ## Testler

@@ -84,6 +84,8 @@ services:
       context: .
       target: agent
     image: cisid-agent:dev
+    # Time to stop the running step, clean up and report on shutdown.
+    stop_grace_period: 60s
     environment:
       CISID_SERVER_URL: ws://server:8080/agent/ws
       # Defaults to the container hostname, so "--scale agent=N" gives

@@ -20,8 +20,13 @@ import (
 )
 
 const (
-	// LabelManaged marks containers created by cisid so orphans can be found.
+	// LabelManaged marks containers and networks created by cisid.
 	LabelManaged = "io.cisid.managed"
+	// LabelFleet, LabelAgent and LabelJob say which server's agents, which
+	// of them and which job something was made for, so Sweep can find it.
+	LabelFleet = "io.cisid.fleet"
+	LabelAgent = "io.cisid.agent"
+	LabelJob   = "io.cisid.job"
 	// LabelService names the service a container runs.
 	LabelService = "io.cisid.service"
 
@@ -61,6 +66,9 @@ type DockerClient interface {
 	NetworkCreate(ctx context.Context, name string, opts client.NetworkCreateOptions) (client.NetworkCreateResult, error)
 	NetworkRemove(ctx context.Context, id string, opts client.NetworkRemoveOptions) (client.NetworkRemoveResult, error)
 	ContainerInspect(ctx context.Context, id string, opts client.ContainerInspectOptions) (client.ContainerInspectResult, error)
+	ContainerList(ctx context.Context, opts client.ContainerListOptions) (client.ContainerListResult, error)
+	NetworkList(ctx context.Context, opts client.NetworkListOptions) (client.NetworkListResult, error)
+	VolumeList(ctx context.Context, opts client.VolumeListOptions) (client.VolumeListResult, error)
 }
 
 var _ DockerClient = (*client.Client)(nil)
@@ -104,6 +112,8 @@ type Step struct {
 	Mounts     []Mount
 	// Network attaches the container to a network made by CreateNetwork.
 	Network string
+	// Labels are set on the container besides LabelManaged.
+	Labels map[string]string
 	// Timeout limits the container run time; zero means no limit.
 	Timeout time.Duration
 	// OnPullProgress, if set, is called for every image pull update.
@@ -421,7 +431,7 @@ func createOptions(step Step) client.ContainerCreateOptions {
 			Cmd:        step.Cmd,
 			Env:        env,
 			WorkingDir: step.WorkingDir,
-			Labels:     map[string]string{LabelManaged: "true"},
+			Labels:     managed(step.Labels),
 		},
 		HostConfig:       &container.HostConfig{Mounts: mounts, NetworkMode: container.NetworkMode(step.Network)},
 		NetworkingConfig: endpoint(step.Network),
@@ -447,15 +457,28 @@ type Service struct {
 	Env     map[string]string
 	Cmd     []string
 	Network string
+	// Labels are set on the container besides LabelManaged and LabelService.
+	Labels map[string]string
 	// OnPullProgress, if set, is called for every image pull update.
 	OnPullProgress func(PullProgress)
 }
 
+// managed returns labels with LabelManaged and more pairs added.
+func managed(labels map[string]string, more ...string) map[string]string {
+	l := map[string]string{}
+	maps.Copy(l, labels)
+	l[LabelManaged] = "true"
+	for i := 0; i+1 < len(more); i += 2 {
+		l[more[i]] = more[i+1]
+	}
+	return l
+}
+
 // CreateNetwork creates a bridge network for one job's containers.
-func (r *DockerRunner) CreateNetwork(ctx context.Context, name string) error {
+func (r *DockerRunner) CreateNetwork(ctx context.Context, name string, labels map[string]string) error {
 	_, err := r.cli.NetworkCreate(ctx, name, client.NetworkCreateOptions{
 		Driver: "bridge",
-		Labels: map[string]string{LabelManaged: "true"},
+		Labels: managed(labels),
 	})
 	if err != nil {
 		return fmt.Errorf("create network %s: %w", name, err)
@@ -495,7 +518,7 @@ func (r *DockerRunner) StartService(ctx context.Context, svc Service) (string, e
 			Image:  svc.Image,
 			Cmd:    svc.Cmd,
 			Env:    env,
-			Labels: map[string]string{LabelManaged: "true", LabelService: svc.Name},
+			Labels: managed(svc.Labels, LabelService, svc.Name),
 		},
 		HostConfig:       hc,
 		NetworkingConfig: endpoint(svc.Network, svc.Name),

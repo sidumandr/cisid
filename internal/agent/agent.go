@@ -29,7 +29,6 @@ import (
 const (
 	agentHeader     = "X-Cisid-Agent"
 	maxMessageBytes = 1 << 20
-	outboxSize      = 4096
 
 	defaultMinBackoff   = time.Second
 	defaultMaxBackoff   = time.Minute
@@ -55,7 +54,8 @@ var errCanceledByServer = errors.New("canceled by request")
 type StepRunner interface {
 	Run(ctx context.Context, step runner.Step, stdout, stderr io.Writer) (int, error)
 	RemoveVolume(ctx context.Context, name string) error
-	CreateNetwork(ctx context.Context, name string) error
+	Sweep(ctx context.Context, labels map[string]string) (runner.Swept, error)
+	CreateNetwork(ctx context.Context, name string, labels map[string]string) error
 	RemoveNetwork(ctx context.Context, name string) error
 	StartService(ctx context.Context, svc runner.Service) (string, error)
 	StopService(ctx context.Context, id string) error
@@ -97,8 +97,11 @@ type Agent struct {
 	// artifacts is where artifacts are uploaded under.
 	artifacts *url.URL
 	tracer    trace.Tracer
-	out       *outbox
-	busy      atomic.Bool
+	// fleet tells containers of this server's agents from those of another
+	// server's agents on the same Docker host.
+	fleet string
+	out   *outbox
+	busy  atomic.Bool
 	// runningJob is the job accepted last whose result the server has not
 	// yet acknowledged; 0 when there is none. Reported in the hello.
 	runningJob atomic.Int64
@@ -150,8 +153,8 @@ func New(cfg Config, r StepRunner, log *slog.Logger) (*Agent, error) {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidConfig, err)
 	}
 	return &Agent{
-		cfg: cfg, runner: r, log: log, client: newHTTPClient(cfg.TLS), artifacts: artifacts, tracer: tp.Tracer(tracerName),
-		out: newOutbox(outboxSize), cancelLater: map[int64]bool{},
+		cfg: cfg, runner: r, log: log, client: newHTTPClient(cfg.TLS), artifacts: artifacts, tracer: tp.Tracer(tracerName), fleet: fleetID(cfg),
+		out: newOutbox(outboxLogBytes), cancelLater: map[int64]bool{},
 	}, nil
 }
 
@@ -205,6 +208,10 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 		stopConn()
 	}()
+
+	// Before the server hears of this agent and hands its old jobs out
+	// again: what a crash left running must not run beside the new run.
+	a.sweep(ctx, "an earlier run of this agent", a.labels(0))
 
 	a.connectLoop(connCtx, ctx.Done(), jobs)
 	<-execDone
@@ -416,15 +423,15 @@ func (a *Agent) reject(ctx context.Context, jobID int64, reason string) {
 	a.enqueue(ctx, models.MsgJobRejected, models.JobRejected{JobID: jobID, Reason: reason})
 }
 
-// enqueue queues a message without blocking; it is dropped if the outbox is full.
+// enqueue queues a message other than a log, without blocking.
 func (a *Agent) enqueue(ctx context.Context, typ models.MessageType, payload any) {
 	msg, err := models.NewMessage(typ, payload)
 	if err != nil {
 		a.log.ErrorContext(ctx, "encode message", "type", typ, "error", err)
 		return
 	}
-	if !a.out.tryPut(msg) {
-		a.log.WarnContext(ctx, "outbox full, dropping message", "type", typ)
+	if err := a.out.tryPut(queued{Message: msg}); err != nil {
+		a.log.WarnContext(ctx, "dropping message", "type", typ, "error", err)
 	}
 }
 

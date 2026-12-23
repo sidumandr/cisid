@@ -74,7 +74,7 @@ All times come from the database clock (`now()`). Clock differences between serv
 
 ## Known limitations
 
-- Each log chunk is written with a separate `INSERT`. Jobs that produce a lot of logs may need batched writes.
+- Each log chunk is written with a separate `INSERT`. Agents gather lines into chunks of up to 8 KiB, so 200,000 lines take about a thousand.
 - With several server replicas, agents connected to another replica pick up a job that arrived at one replica only on their own replica's next poll (at most 5 seconds). The wake-up is immediate only on the replica that received the job.
 
 ## Tests

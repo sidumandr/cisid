@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -12,7 +13,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel/codes"
@@ -26,6 +26,7 @@ import (
 const (
 	workspacePath    = "/workspace"
 	workspaceTimeout = 30 * time.Second
+	sweepTimeout     = time.Minute
 )
 
 // ErrInvalidJob is reported for an assignment that cannot be run.
@@ -114,6 +115,13 @@ func (a *Agent) execute(ctx context.Context, job models.JobAssignment) models.Jo
 		return res
 	}
 
+	// Another agent on this host may have been running the job before its
+	// lease ran out, and be gone or cut off from the server.
+	labels := a.labels(job.JobID)
+	a.sweep(ctx, "an earlier run of the job", map[string]string{
+		runner.LabelFleet: labels[runner.LabelFleet], runner.LabelJob: labels[runner.LabelJob],
+	})
+
 	workspace := workspaceName(job.JobID)
 	defer a.removeWorkspace(ctx, workspace)
 
@@ -122,7 +130,7 @@ func (a *Agent) execute(ctx context.Context, job models.JobAssignment) models.Jo
 	var network string
 	if len(job.Services) > 0 {
 		network = workspace
-		if err := a.runner.CreateNetwork(ctx, network); err != nil {
+		if err := a.runner.CreateNetwork(ctx, network, labels); err != nil {
 			return a.setupFailed(ctx, res, "create job network", err)
 		}
 		defer a.cleanup(ctx, "remove job network", func(ctx context.Context) error {
@@ -132,7 +140,7 @@ func (a *Agent) execute(ctx context.Context, job models.JobAssignment) models.Jo
 			svcCtx, span := a.tracer.Start(ctx, "service "+svc.Name, trace.WithAttributes(
 				telemetry.AttrService.String(svc.Name), telemetry.AttrStepImage.String(svc.Image)))
 			id, err := a.runner.StartService(svcCtx, runner.Service{
-				Name: svc.Name, Image: svc.Image, Env: svc.Env, Cmd: svc.Command, Network: network,
+				Name: svc.Name, Image: svc.Image, Env: svc.Env, Cmd: svc.Command, Network: network, Labels: labels,
 			})
 			if err != nil {
 				span.SetStatus(codes.Error, err.Error())
@@ -146,14 +154,17 @@ func (a *Agent) execute(ctx context.Context, job models.JobAssignment) models.Jo
 		}
 	}
 
-	return a.runSteps(ctx, job, res, &stepEnv{workspace: workspace, network: network, caches: cacheMounts(job.Cache)})
+	return a.runSteps(ctx, job, res, &stepEnv{
+		workspace: workspace, network: network, labels: labels, caches: cacheMounts(job.Cache),
+	})
 }
 
 // stepEnv is what every step of a job is run with.
 type stepEnv struct {
 	workspace, network string
+	labels             map[string]string
 	caches             []runner.Mount
-	seq                atomic.Int64 // numbers the job's log chunks
+	seq                int64 // the job's last log chunk; guarded by outbox.logMu
 }
 
 // errStepFailed stops the other steps of a job once one has failed.
@@ -258,26 +269,45 @@ func needsPassed(steps []models.StepSpec, results []models.StepResult, i int) bo
 // runOne runs step i of job, sending its output as it comes.
 func (a *Agent) runOne(ctx context.Context, job models.JobAssignment, i int, env *stepEnv) (int, error) {
 	spec := job.Steps[i]
+	log := newStepLog(func(stream models.LogStream, data string) {
+		a.sendLog(ctx, env, models.JobLog{JobID: job.JobID, Step: i, Stream: stream, Data: data})
+	})
+	defer log.close()
 	// Secrets are masked before output leaves the agent.
-	stdout := newMaskWriter(&logWriter{a: a, jobID: job.JobID, step: i, stream: models.StreamStdout, seq: &env.seq}, spec.Secrets)
-	stderr := newMaskWriter(&logWriter{a: a, jobID: job.JobID, step: i, stream: models.StreamStderr, seq: &env.seq}, spec.Secrets)
+	stdout := newMaskWriter(log.writer(models.StreamStdout), spec.Secrets)
+	stderr := newMaskWriter(log.writer(models.StreamStderr), spec.Secrets)
 	if spec.Artifacts {
 		code, err := a.collectArtifacts(ctx, job, i, env, stderr)
 		_ = stderr.Flush()
 		return code, err
 	}
-	code, err := a.runStep(ctx, i, spec, toRunnerStep(job.JobID, spec, env.workspace, env.network, env.caches), stdout, stderr)
+	code, err := a.runStep(ctx, i, spec, toRunnerStep(job.JobID, spec, env), stdout, stderr)
 	_ = stdout.Flush()
 	_ = stderr.Flush()
 	return code, err
 }
 
-// reportStep tells the server that a step started or ended. Like log
-// chunks it never blocks the job; the result repeats every step's end.
+// sendLog queues a log chunk, numbered in the order it is sent. It waits
+// while the outbox is full of logs the server has not taken yet; only a
+// step that is stopped meanwhile loses output.
+func (a *Agent) sendLog(ctx context.Context, env *stepEnv, l models.JobLog) {
+	err := a.out.putLog(ctx, len(l.Data), func() (models.Message, error) {
+		env.seq++
+		l.Seq = env.seq
+		return models.NewMessage(models.MsgJobLog, l)
+	})
+	if err != nil {
+		a.log.WarnContext(ctx, "dropping output of a stopped step", "job_id", l.JobID, "step", l.Step,
+			"bytes", len(l.Data), "error", err)
+	}
+}
+
+// reportStep tells the server that a step started or ended. It never
+// blocks the job; the result repeats every step's end.
 func (a *Agent) reportStep(jobID int64, i int, r models.StepResult) {
 	msg, err := models.NewMessage(models.MsgJobStep, models.JobStep{JobID: jobID, Step: i, StepResult: r})
 	if err == nil {
-		a.out.tryPut(msg)
+		_ = a.out.tryPut(queued{Message: msg})
 	}
 }
 
@@ -406,7 +436,7 @@ func cacheMounts(c *models.CacheSpec) []runner.Mount {
 
 // toRunnerStep runs the step's commands as one shell script that stops at
 // the first failing command and echoes each command before running it.
-func toRunnerStep(jobID int64, spec models.StepSpec, workspace, network string, caches []runner.Mount) runner.Step {
+func toRunnerStep(jobID int64, spec models.StepSpec, job *stepEnv) runner.Step {
 	env := maps.Clone(spec.Env)
 	if env == nil {
 		env = map[string]string{}
@@ -424,9 +454,12 @@ func toRunnerStep(jobID int64, spec models.StepSpec, workspace, network string, 
 		Cmd:        []string{"set -ex\n" + strings.Join(spec.Commands, "\n")},
 		Env:        env,
 		WorkingDir: workspacePath,
-		Mounts:     append([]runner.Mount{{Type: runner.MountVolume, Source: workspace, Target: workspacePath}}, caches...),
-		Network:    network,
-		Timeout:    time.Duration(spec.TimeoutSeconds) * time.Second,
+		Mounts: append([]runner.Mount{{
+			Type: runner.MountVolume, Source: job.workspace, Target: workspacePath, Labels: job.labels,
+		}}, job.caches...),
+		Network: job.network,
+		Labels:  job.labels,
+		Timeout: time.Duration(spec.TimeoutSeconds) * time.Second,
 	}
 }
 
@@ -436,27 +469,34 @@ func workspaceName(jobID int64) string {
 	return fmt.Sprintf("cisid-job-%d-%s", jobID, strings.ToLower(rand.Text()[:8]))
 }
 
-// logWriter turns step output into job_log messages. It never blocks: if
-// the outbox is full the chunk is dropped and the gap shows in Seq.
-type logWriter struct {
-	a      *Agent
-	jobID  int64
-	step   int
-	stream models.LogStream
-	seq    *atomic.Int64
+// fleetID identifies the server an agent works for by its address and
+// token, without giving the token away.
+func fleetID(cfg Config) string {
+	sum := sha256.Sum256([]byte("cisid fleet\x00" + cfg.ServerURL + "\x00" + cfg.Token))
+	return hex.EncodeToString(sum[:6])
 }
 
-func (w *logWriter) Write(p []byte) (int, error) {
-	msg, err := models.NewMessage(models.MsgJobLog, models.JobLog{
-		JobID:  w.jobID,
-		Step:   w.step,
-		Stream: w.stream,
-		Seq:    w.seq.Add(1),
-		Data:   string(p),
-	})
-	if err != nil {
-		return 0, err
+// labels mark what the agent makes in Docker as its own, and as job jobID's
+// unless that is 0.
+func (a *Agent) labels(jobID int64) map[string]string {
+	l := map[string]string{runner.LabelFleet: a.fleet, runner.LabelAgent: a.cfg.Name}
+	if jobID != 0 {
+		l[runner.LabelJob] = strconv.FormatInt(jobID, 10)
 	}
-	w.a.out.tryPut(msg)
-	return len(p), nil
+	return l
+}
+
+// sweep removes what a run that never got to clean up left in Docker:
+// containers that may still be running, networks and workspaces.
+func (a *Agent) sweep(ctx context.Context, of string, labels map[string]string) {
+	ctx, cancel := context.WithTimeout(ctx, sweepTimeout)
+	defer cancel()
+	n, err := a.runner.Sweep(ctx, labels)
+	if err != nil {
+		a.log.WarnContext(ctx, "could not remove everything left over from "+of, "error", err)
+	}
+	if n.Any() {
+		a.log.InfoContext(ctx, "removed what was left over from "+of,
+			"containers", n.Containers, "networks", n.Networks, "volumes", n.Volumes)
+	}
 }

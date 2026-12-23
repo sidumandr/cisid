@@ -61,7 +61,7 @@ Start ─► ImagePull ─► ContainerCreate ─► ContainerStart ─► Conta
 - **Exit code:** Sıfırdan farklı bir exit code hata değildir; `(code, nil)` döner. Hata sadece runner'ın kendisi başarısız olduğunda döner. Bu durumda exit code `-1` olur.
 - **Timeout:** Container'a `SIGTERM` gönderilir, grace period (varsayılan 10 sn, `WithStopGracePeriod`) dolunca `SIGKILL` gönderilir. Kapanış sırasında yazılan loglar korunur.
 - **İptal:** Stop ve remove çağrıları `context.WithoutCancel` ile türetilmiş bir context kullanır. Böylece iptalden sonra da temizlik yapılır. Okunmayan loglar kesilir, okuyucular hata alır ve takılı kalmaz.
-- **Temizlik:** Her container `io.cisid.managed=true` label'ı taşır ve iş bitince silinir.
+- **Temizlik:** Her container `io.cisid.managed=true` label'ı taşır ve iş bitince silinir. `Step.Labels`, `Service.Labels` ve `CreateNetwork` çağıranın kendi label'larını ekler; `Sweep`, verilen label'ların hepsini taşıyan container'ları (çalışanlar dahil), ağları ve volume'ları siler. Agent bunu bir çökmeden kalanlar için kullanır ([agent.md](agent.md)).
 
 ## Hatalar
 

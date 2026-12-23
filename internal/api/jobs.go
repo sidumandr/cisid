@@ -19,9 +19,11 @@ import (
 )
 
 const (
-	defaultJobsLimit   = 50
-	maxJobsLimit       = 200
-	maxLogPage         = 1000
+	defaultJobsLimit = 50
+	maxJobsLimit     = 200
+	maxLogPage       = 1000
+	// streamLogPage is how many chunks a stream holds in memory at a time.
+	streamLogPage      = 200
 	streamPollInterval = 5 * time.Second
 	streamRetryMillis  = 3000
 )
@@ -289,7 +291,7 @@ func (j *JobsAPI) stream(w http.ResponseWriter, r *http.Request) {
 	for {
 		// The job is read before its logs: once it is seen finished, every
 		// log chunk is already stored (agents send logs before the result).
-		logs, err := j.store.JobLogsAfter(ctx, job.ID, after, maxLogPage)
+		logs, err := j.store.JobLogsAfter(ctx, job.ID, after, streamLogPage)
 		if err != nil {
 			j.log.WarnContext(ctx, "stream job logs", "job_id", job.ID, "error", err)
 			return
@@ -300,7 +302,7 @@ func (j *JobsAPI) stream(w http.ResponseWriter, r *http.Request) {
 			}
 			after = l.Seq
 		}
-		if len(logs) == maxLogPage {
+		if len(logs) == streamLogPage {
 			_ = rc.Flush()
 			continue
 		}

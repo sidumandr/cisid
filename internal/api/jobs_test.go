@@ -298,12 +298,12 @@ func TestStreamFollowsJobUntilItFinishes(t *testing.T) {
 	ev := &fakeEvents{}
 	// Backlog first, then a new line, then the job finishes.
 	store.On("GetJob", mock.Anything, int64(42)).Return(runningJob(42), nil).Times(2)
-	store.On("JobLogsAfter", mock.Anything, int64(42), int64(0), maxLogPage).
+	store.On("JobLogsAfter", mock.Anything, int64(42), int64(0), streamLogPage).
 		Return([]models.JobLog{logLine(42, 1, "one\n"), logLine(42, 2, "two\n")}, nil).Once()
-	store.On("JobLogsAfter", mock.Anything, int64(42), int64(2), maxLogPage).
+	store.On("JobLogsAfter", mock.Anything, int64(42), int64(2), streamLogPage).
 		Return([]models.JobLog{logLine(42, 3, "three\n")}, nil).Once()
 	store.On("GetJob", mock.Anything, int64(42)).Return(finishedJob(42), nil)
-	store.On("JobLogsAfter", mock.Anything, int64(42), int64(3), maxLogPage).Return(nil, nil)
+	store.On("JobLogsAfter", mock.Anything, int64(42), int64(3), streamLogPage).Return(nil, nil)
 	_, h := newJobsAPI(t, store, ev)
 
 	events := openStream(t, h, "/api/jobs/42/logs/stream", nil)
@@ -331,7 +331,7 @@ func TestStreamSendsStepChanges(t *testing.T) {
 	store.On("GetJob", mock.Anything, int64(42)).Return(cloning, nil).Times(2)
 	store.On("GetJob", mock.Anything, int64(42)).Return(tests, nil).Twice()
 	store.On("GetJob", mock.Anything, int64(42)).Return(finishedJob(42), nil)
-	store.On("JobLogsAfter", mock.Anything, int64(42), int64(0), maxLogPage).Return(nil, nil)
+	store.On("JobLogsAfter", mock.Anything, int64(42), int64(0), streamLogPage).Return(nil, nil)
 	_, h := newJobsAPI(t, store, ev)
 
 	events := openStream(t, h, "/api/jobs/42/logs/stream", nil)
@@ -356,9 +356,9 @@ func TestStreamSendsStepChanges(t *testing.T) {
 func TestStreamResumesFromLastEventID(t *testing.T) {
 	store := &mockJobReader{}
 	store.On("GetJob", mock.Anything, int64(42)).Return(finishedJob(42), nil)
-	store.On("JobLogsAfter", mock.Anything, int64(42), int64(17), maxLogPage).
+	store.On("JobLogsAfter", mock.Anything, int64(42), int64(17), streamLogPage).
 		Return([]models.JobLog{logLine(42, 18, "rest\n")}, nil).Once()
-	store.On("JobLogsAfter", mock.Anything, int64(42), int64(18), maxLogPage).Return(nil, nil)
+	store.On("JobLogsAfter", mock.Anything, int64(42), int64(18), streamLogPage).Return(nil, nil)
 	_, h := newJobsAPI(t, store, &fakeEvents{})
 
 	events := openStream(t, h, "/api/jobs/42/logs/stream", http.Header{"Last-Event-Id": {"17"}})
@@ -372,7 +372,7 @@ func TestStreamResumesFromLastEventID(t *testing.T) {
 func TestStreamEndsOnShutdown(t *testing.T) {
 	store := &mockJobReader{}
 	store.On("GetJob", mock.Anything, int64(42)).Return(runningJob(42), nil)
-	store.On("JobLogsAfter", mock.Anything, int64(42), int64(0), maxLogPage).Return(nil, nil)
+	store.On("JobLogsAfter", mock.Anything, int64(42), int64(0), streamLogPage).Return(nil, nil)
 	jobs, h := newJobsAPI(t, store, &fakeEvents{})
 
 	events := openStream(t, h, "/api/jobs/42/logs/stream", nil)

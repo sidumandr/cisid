@@ -91,6 +91,21 @@ func (m *mockDocker) NetworkRemove(ctx context.Context, id string, opts client.N
 	return args.Get(0).(client.NetworkRemoveResult), args.Error(1)
 }
 
+func (m *mockDocker) ContainerList(ctx context.Context, opts client.ContainerListOptions) (client.ContainerListResult, error) {
+	args := m.Called(ctx, opts)
+	return args.Get(0).(client.ContainerListResult), args.Error(1)
+}
+
+func (m *mockDocker) NetworkList(ctx context.Context, opts client.NetworkListOptions) (client.NetworkListResult, error) {
+	args := m.Called(ctx, opts)
+	return args.Get(0).(client.NetworkListResult), args.Error(1)
+}
+
+func (m *mockDocker) VolumeList(ctx context.Context, opts client.VolumeListOptions) (client.VolumeListResult, error) {
+	args := m.Called(ctx, opts)
+	return args.Get(0).(client.VolumeListResult), args.Error(1)
+}
+
 // fakePull is an ImagePullResponse that replays msgs and then fails with err.
 type fakePull struct {
 	msgs []jsonstream.Message
@@ -558,7 +573,7 @@ func TestRunWaitError(t *testing.T) {
 func TestNetworks(t *testing.T) {
 	m := &mockDocker{}
 	m.On("NetworkCreate", mock.Anything, "cisid-net", client.NetworkCreateOptions{
-		Driver: "bridge", Labels: map[string]string{LabelManaged: "true"},
+		Driver: "bridge", Labels: map[string]string{LabelManaged: "true", LabelJob: "7"},
 	}).Return(client.NetworkCreateResult{ID: "n1"}, nil).Once()
 	m.On("NetworkRemove", mock.Anything, "cisid-net", client.NetworkRemoveOptions{}).
 		Return(client.NetworkRemoveResult{}, nil).Once()
@@ -566,7 +581,7 @@ func TestNetworks(t *testing.T) {
 		Return(client.NetworkRemoveResult{}, fmt.Errorf("x: %w", cerrdefs.ErrNotFound)).Once()
 	r := newTestRunner(m)
 
-	require.NoError(t, r.CreateNetwork(t.Context(), "cisid-net"))
+	require.NoError(t, r.CreateNetwork(t.Context(), "cisid-net", map[string]string{LabelJob: "7"}))
 	require.NoError(t, r.RemoveNetwork(t.Context(), "cisid-net"))
 	require.NoError(t, r.RemoveNetwork(t.Context(), "gone"), "missing network is fine")
 	m.AssertExpectations(t)
@@ -579,7 +594,7 @@ func TestStartService(t *testing.T) {
 		Config: &container.Config{
 			Image:  "postgres:18-alpine",
 			Env:    []string{"POSTGRES_PASSWORD=test"},
-			Labels: map[string]string{LabelManaged: "true", LabelService: "db"},
+			Labels: map[string]string{LabelManaged: "true", LabelService: "db", LabelJob: "7"},
 		},
 		HostConfig: &container.HostConfig{
 			NetworkMode: "cisid-net",
@@ -596,6 +611,7 @@ func TestStartService(t *testing.T) {
 
 	id, err := r.StartService(t.Context(), Service{
 		Name: "db", Image: "postgres:18-alpine", Env: map[string]string{"POSTGRES_PASSWORD": "test"}, Network: "cisid-net",
+		Labels: map[string]string{LabelJob: "7"},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "svc1", id)
