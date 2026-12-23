@@ -91,3 +91,8 @@ Goal: logs stream live, and dropped connections lose no work.
 - [x] Connecting repositories from the UI: pick one the server's forge tokens reach, poll it or add a webhook, disconnect it; the UI in English and Turkish ([docs/api.md](docs/api.md#connected-repositories)).
 - [x] Everyone's own forge access: users connect GitHub or GitLab by OAuth, or any forge with a token of their own, sealed with the server's key; the repositories they connect are polled, cloned and reported on with it ([docs/accounts.md](docs/accounts.md#connecting-forge-accounts)).
 - [x] A team server: one compose file with HTTPS through Caddy, open sign-up inside the company network and polling ([docs/team-server.md](docs/team-server.md)).
+
+## Phase 10: Ready for a big project
+
+- [x] No log line is lost: a fast step's output waits for the server instead of being dropped, up to 10 MiB per step plus its end, and the job page opens logs of any length ([docs/agent.md](docs/agent.md)).
+- [x] Nothing outlives a crashed agent: what it left running is removed before the job runs again on that host ([docs/agent.md](docs/agent.md)).

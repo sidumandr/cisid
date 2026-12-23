@@ -518,6 +518,8 @@ a.tr:hover { outline: 1px solid var(--control); outline-offset: -1px; }
   overflow-wrap: anywhere;
 }
 .logs pre .err { color: var(--muted); }
+/* Laid out only near the view; Job.tsx sets the height until then. */
+.logs pre .log-block { content-visibility: auto; }
 
 /* ---------- artifacts: the files a build kept ---------- */
 .artifacts { margin-top: 24px; }

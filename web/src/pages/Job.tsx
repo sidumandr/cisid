@@ -31,36 +31,101 @@ function pickDefault(j: JobT): number | null {
   return n - 1;
 }
 
+// How many lines a block of a log holds before the next one starts.
+const BLOCK_LINES = 500;
+
+interface StepLog {
+  pre: HTMLPreElement;
+  // The block output is added to, and how many lines it holds so far.
+  block: HTMLElement | null;
+  lines: number;
+  // Whether the end is kept in view, until the reader scrolls up.
+  follow: boolean;
+  top: number;
+}
+
 // Logs keeps one <pre> per step and appends output as text nodes, so a long
-// log costs no re-rendering; the selected one is shown in the pane.
+// log costs no re-rendering; the selected one is shown in the pane. Output
+// is added a batch at a time, in blocks the browser only lays out when they
+// come into view (.log-block): a log of a few hundred thousand lines would
+// freeze the page otherwise.
 class Logs {
-  private pres = new Map<number, HTMLPreElement>();
-  pre(step: number): HTMLPreElement {
-    let p = this.pres.get(step);
-    if (!p) {
-      p = document.createElement("pre");
-      p.tabIndex = 0;
-      this.pres.set(step, p);
+  private steps = new Map<number, StepLog>();
+  private waiting: JobLog[] = [];
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  private step(step: number): StepLog {
+    let s = this.steps.get(step);
+    if (!s) {
+      const pre = document.createElement("pre");
+      pre.tabIndex = 0;
+      const made: StepLog = { pre, block: null, lines: 0, follow: true, top: 0 };
+      pre.addEventListener("scroll", () => {
+        const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;
+        // Only going up lets go of the end: it also moves away by itself
+        // when output is added or a block turns out taller than expected.
+        if (atEnd) made.follow = true;
+        else if (pre.scrollTop < made.top) made.follow = false;
+        made.top = pre.scrollTop;
+      });
+      s = made;
+      this.steps.set(step, s);
     }
-    return p;
+    return s;
+  }
+  // show puts a step's log in box, at its end if that is being followed.
+  show(step: number, box: HTMLElement) {
+    const s = this.step(step);
+    if (s.pre.parentElement === box) return;
+    box.replaceChildren(s.pre);
+    s.pre.scrollTop = s.follow ? s.pre.scrollHeight : s.top;
   }
   has(step: number) {
-    const p = this.pres.get(step);
-    return Boolean(p && p.childNodes.length);
+    return Boolean(this.steps.get(step)?.pre.childNodes.length);
   }
-  append(l: JobLog) {
-    const p = this.pre(l.step);
-    const follow = p.scrollTop + p.clientHeight >= p.scrollHeight - 4;
+  // add queues a chunk; added is called with a batch once it is in place.
+  add(l: JobLog, added: (batch: JobLog[]) => void) {
+    this.waiting.push(l);
+    this.timer ??= setTimeout(() => {
+      this.timer = undefined;
+      const batch = this.waiting;
+      this.waiting = [];
+      this.append(batch);
+      added(batch);
+    }, 60);
+  }
+  stop() {
+    clearTimeout(this.timer);
+  }
+  private append(batch: JobLog[]) {
+    const changed = new Set<StepLog>();
+    for (const l of batch) {
+      const s = this.step(l.step);
+      this.write(s, l);
+      changed.add(s);
+    }
+    for (const s of changed) if (s.follow && s.pre.isConnected) s.pre.scrollTop = s.pre.scrollHeight;
+  }
+  private write(s: StepLog, l: JobLog) {
     const text = stripANSI(l.data);
+    if (!s.block) {
+      s.block = document.createElement("div");
+      s.block.className = "log-block";
+      s.lines = 0;
+      s.pre.append(s.block);
+    }
     if (l.stream === "stderr") {
       const span = document.createElement("span");
       span.className = "err";
       span.textContent = text;
-      p.append(span);
+      s.block.append(span);
     } else {
-      p.append(document.createTextNode(text));
+      s.block.append(document.createTextNode(text));
     }
-    if (follow) p.scrollTop = p.scrollHeight;
+    for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) s.lines++;
+    // Its height until it is first seen; a block ends where a line does.
+    s.block.style.containIntrinsicBlockSize = `auto ${s.lines}lh`;
+    if (s.lines >= BLOCK_LINES && text.endsWith("\n")) s.block = null;
   }
 }
 
@@ -83,7 +148,8 @@ export function Job() {
   useEffect(() => {
     let es: EventSource | null = null;
     let stopped = false;
-    logs.current = new Logs();
+    const shown = new Logs();
+    logs.current = shown;
     setJob(null);
     setFailure(null);
     setPicked(null);
@@ -105,18 +171,20 @@ export function Job() {
         });
         es.addEventListener("log", (e) => {
           const l = JSON.parse((e as MessageEvent).data) as JobLog;
-          logs.current.append(l);
-          setJob((prev) => {
-            if (!prev || prev.status !== "running") return prev;
-            const reported = prev.step_results?.[l.step];
-            if (reported && reported.state === "pending") {
-              // Output means the step started, even before the stream says so.
-              return { ...prev, step_results: prev.step_results!.map((r, i) => (i === l.step ? { ...r, state: "running" } : r)) };
-            }
-            if (!prev.step_results && (prev.current_step ?? -1) < l.step) return { ...prev, current_step: l.step };
-            return prev;
+          shown.add(l, (batch) => {
+            const step = Math.max(...batch.map((c) => c.step));
+            setJob((prev) => {
+              if (!prev || prev.status !== "running") return prev;
+              if (prev.step_results) {
+                // Output means the step started, even before the stream says so.
+                const started = new Set(batch.map((c) => c.step).filter((i) => prev.step_results![i]?.state === "pending"));
+                if (!started.size) return prev;
+                return { ...prev, step_results: prev.step_results.map((r, i) => (started.has(i) ? { ...r, state: "running" } : r)) };
+              }
+              return (prev.current_step ?? -1) < step ? { ...prev, current_step: step } : prev;
+            });
+            setLogVersion((v) => v + 1);
           });
-          setLogVersion((v) => v + 1);
         });
       })
       .catch((err) => {
@@ -125,6 +193,7 @@ export function Job() {
     return () => {
       stopped = true;
       es?.close();
+      shown.stop();
     };
   }, [id]);
 
@@ -149,8 +218,7 @@ export function Job() {
   useEffect(() => {
     const box = logBox.current;
     if (!box || selected === null || !logs.current.has(selected)) return;
-    const pre = logs.current.pre(selected);
-    if (pre.parentElement !== box) box.replaceChildren(pre);
+    logs.current.show(selected, box);
   }, [selected, logVersion]);
 
   const act = useCallback(async (url: string, openResult: boolean) => {

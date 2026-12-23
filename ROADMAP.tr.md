@@ -91,3 +91,8 @@ Hedef: loglar canlı akar, kopan bağlantılar iş kaybettirmez.
 - [x] Arayüzden repo bağlamak: server'ın sağlayıcı token'larının eriştiği bir repoyu seçmek, yoklatmak ya da webhook eklemek, bağlantıyı kesmek; İngilizce ve Türkçe arayüz ([docs/api.md](docs/tr/api.md#bağlı-repolar)).
 - [x] Herkesin kendi sağlayıcı erişimi: kullanıcılar GitHub ya da GitLab'ı OAuth ile, her sağlayıcıyı kendi token'ıyla bağlar; token'lar server'ın anahtarıyla şifrelenir ve bağladıkları repolar onunla yoklanır, klonlanır, sonuçları onunla yazılır ([docs/accounts.md](docs/tr/accounts.md#sağlayıcı-hesabı-bağlamak)).
 - [x] Ekip server'ı: Caddy ile HTTPS, şirket ağı içinde açık kayıt ve yoklama hazır tek bir compose dosyası ([docs/team-server.md](docs/tr/team-server.md)).
+
+## Faz 10: Büyük bir projeye hazır
+
+- [x] Hiçbir log satırı kaybolmaz: hızlı bir adımın çıktısı atılmaz, server'ı bekler; adım başına 10 MiB ve çıktının sonu saklanır, job sayfası her uzunlukta logu açar ([docs/agent.md](docs/tr/agent.md)).
+- [x] Çöken bir agent'tan geriye bir şey kalmaz: çalışır bıraktıkları, job o makinede yeniden çalışmadan önce silinir ([docs/agent.md](docs/tr/agent.md)).
