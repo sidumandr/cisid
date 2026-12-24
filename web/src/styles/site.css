@@ -170,17 +170,14 @@
 .hero-note { margin: 24px 0 0; max-width: 44ch; color: var(--accent-text); }
 
 /* The latest builds sit on glass, over the owl the dot grid draws behind
-   the introduction (DotOwl); the glass blurs it. */
+   the introduction (Dots.tsx); the glass blurs it. */
 .hero-band { position: relative; isolation: isolate; }
+.dots { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
 /* It reaches up behind the floating nav, whose glass blurs it. */
-.dot-owl {
-  position: absolute;
+.hero-band .dots {
   top: -80px;
-  left: 0;
   z-index: -1;
-  width: 100%;
   height: calc(100% + 80px);
-  pointer-events: none;
   -webkit-mask-image: linear-gradient(to bottom, #000 72%, transparent);
   mask-image: linear-gradient(to bottom, #000 72%, transparent);
 }
@@ -333,7 +330,7 @@
 /* ---------- sign in, sign up ---------- */
 /* The page is the screen: it never scrolls as a whole; a window too short
    for the form scrolls the form's side alone. */
-.auth { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr); height: 100vh; height: 100dvh; overflow: hidden; }
+.auth { position: relative; display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr); height: 100vh; height: 100dvh; overflow: hidden; }
 .auth-side {
   position: relative;
   isolation: isolate;
@@ -374,13 +371,9 @@
 .auth-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .auth .field .hint { line-height: 1.4; }
 .auth-main { position: relative; isolation: isolate; display: grid; place-items: center; padding: 24px clamp(16px, 4vw, 48px); overflow-x: clip; overflow-y: auto; }
-/* Two example builds play behind the form, as on the landing page, one
-   peeking out above it on the left, the other below it on the right; the
-   form's frosted glass blurs what lies under it. */
-.auth-runs { position: absolute; inset: 0; z-index: -1; pointer-events: none; --glass-thin: color-mix(in srgb, var(--raised) 58%, transparent); }
-.auth-runs .hero-screen { position: absolute; width: min(520px, 64%); opacity: 0.9; }
-.auth-runs .hero-screen:first-child { top: 6%; left: 4%; }
-.auth-runs .hero-screen:last-child { right: 4%; bottom: 6%; }
+/* The dots fill the form's side and stay put if it scrolls; the form's
+   frosted glass blurs those under it. */
+.auth > .dots { grid-area: 1 / 2; }
 .auth-card {
   width: 100%;
   max-width: 440px;
@@ -400,6 +393,7 @@
 .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 .auth-form input[type="text"], .auth-form input[type="password"] { height: 40px; }
 .auth-form .field { margin-bottom: 12px; }
+.field-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 12px; align-items: start; }
 .auth-form .btn { width: 100%; height: 40px; margin-top: 4px; }
 .auth-links { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 16px; color: var(--muted); }
 .auth-links a, .auth-card p a { color: var(--accent-text); }
@@ -472,10 +466,16 @@
   .auth-side { flex-direction: row; align-items: center; gap: 16px; padding: 18px 16px; }
   .auth-top { flex: 1; }
   .auth-side-copy, .auth-tagline, .auth-owl { display: none; }
+  .auth > .dots { grid-area: 2 / 1; }
   .auth-main { place-items: start center; padding-top: 32px; }
+}
+@media (min-width: 761px) and (max-height: 640px) {
+  .auth-main { padding-block: 12px; }
+  .auth-card { padding-block: 18px; }
 }
 @media (max-width: 420px) {
   .site-nav .nav-extra { display: none; }
+  .field-pair { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
   .flow-steps li[data-state="running"] .flow-bar, .live-dot, .nav-menu-list { animation: none; }

@@ -8,10 +8,10 @@ import { forgeName } from "../lib/format";
 import { N_, t } from "../lib/i18n";
 import { loadMe, useMe } from "../lib/session";
 import { useTitle } from "../lib/useTitle";
+import { Dots } from "../ui/Dots";
 import { LangSwitch } from "../ui/LangSwitch";
 import { LogoMark, Wordmark } from "../ui/Logo";
 import { ProviderLink, Strip } from "../ui/parts";
-import { ExampleRun } from "../ui/ExampleRun";
 import { useGaze } from "../ui/useGaze";
 import type { Job } from "../lib/types";
 
@@ -62,12 +62,9 @@ function AuthFrame({ title, lede, children, aside }: { title: string; lede: Reac
           <p className="auth-tagline">{t("Self-hosted CI/CD. MIT licensed.")}</p>
         </div>
       </aside>
+      {/* The introduction's grid of dots, behind the form. */}
+      <Dots />
       <main className="auth-main">
-        {/* Builds play behind the form, as on the landing page. */}
-        <div className="auth-runs" aria-hidden="true">
-          <ExampleRun />
-          <ExampleRun offset={5200} />
-        </div>
         <div className="auth-card">
           <h1>{title}</h1>
           <p className="lede">{lede}</p>
@@ -236,16 +233,19 @@ export function Register() {
             onChange={(e) => setUsername(e.target.value)} />
           <span className="hint">{t("Lowercase letters, digits, dots, dashes and underscores, up to 39.")}</span>
         </div>
-        <div className="field">
-          <label htmlFor="new-password">{t("Password")}</label>
-          <input id="new-password" type="password" autoComplete="new-password" value={password}
-            onChange={(e) => setPassword(e.target.value)} />
-          <span className="hint">{t("At least 10 characters.")}</span>
-        </div>
-        <div className="field">
-          <label htmlFor="repeat-password">{t("Password again")}</label>
-          <input id="repeat-password" type="password" autoComplete="new-password" value={repeat}
-            onChange={(e) => setRepeat(e.target.value)} />
+        {/* Side by side, so the form fits a short window. */}
+        <div className="field-pair">
+          <div className="field">
+            <label htmlFor="new-password">{t("Password")}</label>
+            <input id="new-password" type="password" autoComplete="new-password" value={password}
+              onChange={(e) => setPassword(e.target.value)} />
+            <span className="hint">{t("At least 10 characters.")}</span>
+          </div>
+          <div className="field">
+            <label htmlFor="repeat-password">{t("Password again")}</label>
+            <input id="repeat-password" type="password" autoComplete="new-password" value={repeat}
+              onChange={(e) => setRepeat(e.target.value)} />
+          </div>
         </div>
         <p className="form-error" role="alert">{error}</p>
         <button className="btn primary big wide" type="submit" disabled={busy}>{first ? t("Create the admin account") : t("Create account")}</button>

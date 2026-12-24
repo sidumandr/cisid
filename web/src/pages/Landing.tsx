@@ -16,7 +16,7 @@ import { LangSwitch } from "../ui/LangSwitch";
 import { LogoMark, Wordmark } from "../ui/Logo";
 import { useGaze } from "../ui/useGaze";
 import { useTheme } from "../ui/Shell";
-import { DotOwl } from "../ui/DotOwl";
+import { Dots } from "../ui/Dots";
 import { ExampleRun } from "../ui/ExampleRun";
 import { Pill, Strip } from "../ui/parts";
 
@@ -289,7 +289,7 @@ export function Landing() {
       <main>
         {/* A grid of dots behind the introduction, the owl set in it behind the builds. */}
         <div className="hero-band">
-          <DotOwl anchor={heroVisual} />
+          <Dots owl={heroVisual} />
           <section className="hero">
             <div className="hero-copy">
               <h1>{t("Your builds, on your machines.")}</h1>
@@ -305,7 +305,7 @@ export function Landing() {
                 <p className="hero-note">{t("This server has no accounts yet: the first one you create is its admin.")}</p>
               ) : null}
             </div>
-            {/* The builds sit on glass, over the owl the dots draw (DotOwl). */}
+            {/* The builds sit on glass, over the owl the dots draw. */}
             <div className="hero-visual" ref={heroVisual}>
               <LiveBuilds publicRead={me.public_read || signedIn} />
             </div>

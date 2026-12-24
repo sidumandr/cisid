@@ -1,8 +1,12 @@
-// DotOwl draws a grid of dots behind the introduction, with the cisid owl
-// set in it: its lenses in the logo's orange, its eyes in ink, following
-// the pointer and blinking now and then. Dots near the pointer swell and
-// warm. The owl sits behind the element anchor points to, where the glass
-// the builds play on blurs it.
+// Dots draws a grid of dots behind a part of a page. Dots near the pointer
+// swell and warm.
+//
+// Behind the introduction the cisid owl is set in it: its lenses in the
+// logo's orange, its eyes in ink, following the pointer and blinking now and
+// then. The owl sits behind the element owl points to, where the glass the
+// builds play on blurs it. Without owl, as behind the sign-in forms, the
+// grid is all there is, and the warmth wanders over it slowly while the
+// pointer is elsewhere.
 
 import { useEffect, useRef, type RefObject } from "react";
 
@@ -29,6 +33,7 @@ const BLINK_EVERY = 6.5; // seconds
 const BLINK_FOR = 0.16;
 const NEAR = 120; // px around the pointer that warm up
 const CLEAR = 18; // px kept free above and below the owl, from the nav and the anchor
+const WANDER = 0.6; // how warm the dots get where the pointer is not
 const MIN_OWL = 340; // px: an owl narrower than this hides behind the anchor instead
 
 interface Dot {
@@ -58,7 +63,7 @@ function readColors(): Colors {
   return { ink, brand, eye: v("--brand-ink", "#141414"), accent: rgb(brand, [242, 107, 29]), base: rgb(ink, [17, 17, 17]) };
 }
 
-export function DotOwl({ anchor }: { anchor: RefObject<HTMLElement | null> }) {
+export function Dots({ owl }: { owl?: RefObject<HTMLElement | null> }) {
   const ref = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -81,10 +86,27 @@ export function DotOwl({ anchor }: { anchor: RefObject<HTMLElement | null> }) {
     let px = -1e4;
     let py = -1e4;
     let pointer = false;
+    // The warm spot: at the pointer, or on its way to it or around the grid.
+    let spot = { x: -1e4, y: -1e4, heat: 0 };
     let look = { x: 0, y: 0 };
     let visible = true;
     let frame = 0;
     const t0 = performance.now();
+
+    const lensMask = (width: number, height: number) => {
+      const mask = document.createElement("canvas");
+      mask.width = width;
+      mask.height = height;
+      const m = mask.getContext("2d")!;
+      m.setTransform(s, 0, 0, s, ox, oy);
+      m.lineWidth = STROKE;
+      m.stroke(LENSES);
+      m.beginPath();
+      m.moveTo(88.9, 77.9);
+      m.lineTo(111.1, 42.1);
+      m.stroke();
+      return m.getImageData(0, 0, width, height).data;
+    };
 
     const layout = () => {
       const dpr = window.devicePixelRatio || 1;
@@ -98,7 +120,7 @@ export function DotOwl({ anchor }: { anchor: RefObject<HTMLElement | null> }) {
       // allows. Where there is too little room, or on a narrow screen with
       // the anchor under the words, it hides behind the anchor, wider than it.
       const c = canvas.getBoundingClientRect();
-      const a = anchor.current?.getBoundingClientRect();
+      const a = owl?.current?.getBoundingClientRect();
       // The canvas reaches up under the nav by as much as its top is raised.
       const below = -parseFloat(getComputedStyle(canvas).top) || 0;
       let width = a ? a.width * 1.12 : w * 0.45;
@@ -115,29 +137,19 @@ export function DotOwl({ anchor }: { anchor: RefObject<HTMLElement | null> }) {
       }
       s = width / 172;
       // Finer dots for a smaller owl, so its eyes keep their shape.
-      gap = w < 600 ? 12 : s >= 3.2 ? 14 : s >= 2.6 ? 12 : 10;
+      gap = w < 600 ? 12 : !owl || s >= 3.2 ? 14 : s >= 2.6 ? 12 : 10;
       const cx = a ? a.left + a.width / 2 - c.left : w * 0.72;
       ox = cx - 100 * s;
       oy = eyeY - EYES[0]!.y * s;
 
       // Which dots fall on the lenses: stroke them into a mask and look.
-      const mask = document.createElement("canvas");
-      mask.width = Math.max(1, Math.ceil(w));
-      mask.height = Math.max(1, Math.ceil(h));
-      const m = mask.getContext("2d")!;
-      m.setTransform(s, 0, 0, s, ox, oy);
-      m.lineWidth = STROKE;
-      m.stroke(LENSES);
-      m.beginPath();
-      m.moveTo(88.9, 77.9);
-      m.lineTo(111.1, 42.1);
-      m.stroke();
-      const alpha = m.getImageData(0, 0, mask.width, mask.height).data;
+      const across = Math.max(1, Math.ceil(w));
+      const alpha = owl ? lensMask(across, Math.max(1, Math.ceil(h))) : null;
       dots = [];
       for (let y = gap / 2; y < h; y += gap) {
         for (let x = gap / 2; x < w; x += gap) {
-          const i = ((Math.floor(y) * mask.width + Math.floor(x)) * 4) + 3;
-          dots.push({ x, y, lens: (alpha[i] ?? 0) > 80 });
+          const i = ((Math.floor(y) * across + Math.floor(x)) * 4) + 3;
+          dots.push({ x, y, lens: (alpha?.[i] ?? 0) > 80 });
         }
       }
       paintBase();
@@ -162,7 +174,7 @@ export function DotOwl({ anchor }: { anchor: RefObject<HTMLElement | null> }) {
     };
 
     const eyeDots = (t: number) => {
-      if (!still && t % BLINK_EVERY < BLINK_FOR) return [];
+      if (!owl || (!still && t % BLINK_EVERY < BLINK_FOR)) return [];
       return EYES.map((e) => ({ x: ox + (e.x + look.x) * s, y: oy + (e.y + look.y) * s, hx: ox + (e.x + look.x + e.hx) * s, hy: oy + (e.y + look.y + SPOT_DY) * s }));
     };
 
@@ -175,10 +187,9 @@ export function DotOwl({ anchor }: { anchor: RefObject<HTMLElement | null> }) {
         g.restore();
       }
       const eyes = eyeDots(t);
-      const warm = pointer && !still;
       for (const d of dots) {
-        const dist = warm ? Math.hypot(d.x - px, d.y - py) : Infinity;
-        const k = dist < NEAR ? 1 - dist / NEAR : 0;
+        const dist = spot.heat > 0 ? Math.hypot(d.x - spot.x, d.y - spot.y) : Infinity;
+        const k = dist < NEAR ? (1 - dist / NEAR) * spot.heat : 0;
         let eye = false;
         for (const e of eyes) {
           if (Math.hypot(d.x - e.x, d.y - e.y) < EYE_R * s && Math.hypot(d.x - e.hx, d.y - e.hy) > SPOT_R * s) eye = true;
@@ -214,8 +225,20 @@ export function DotOwl({ anchor }: { anchor: RefObject<HTMLElement | null> }) {
       g.globalAlpha = 1;
     };
 
+    // The warm spot eases to the pointer, or along a slow loop around the
+    // middle, where the form is.
+    const wander = (t: number) => {
+      const x = pointer ? px : w * (0.5 + 0.42 * Math.cos(t * 0.22));
+      const y = pointer ? py : h * (0.5 + 0.4 * Math.sin(t * 0.31));
+      if (spot.heat === 0) spot = { x, y, heat: 0 };
+      const ease = pointer ? 0.25 : 0.04;
+      spot = { x: spot.x + (x - spot.x) * ease, y: spot.y + (y - spot.y) * ease, heat: spot.heat + ((pointer ? 1 : WANDER) - spot.heat) * 0.05 };
+    };
+
     const step = (now: number) => {
       const t = (now - t0) / 1000;
+      if (owl) spot = { x: px, y: py, heat: pointer ? 1 : 0 };
+      else wander(t);
       // The eyes ease toward the pointer, or wander when there is none.
       let tx = Math.cos(t * 0.5) * 0.6;
       let ty = Math.sin(t * 0.7) * 0.4;
@@ -255,7 +278,7 @@ export function DotOwl({ anchor }: { anchor: RefObject<HTMLElement | null> }) {
     layout();
     if (still) draw(0);
     start();
-    // The page's fonts can move the anchor once they arrive.
+    // The page's fonts can move the owl's element once they arrive.
     void document.fonts?.ready.then(() => {
       layout();
       if (still) draw(0);
@@ -265,7 +288,7 @@ export function DotOwl({ anchor }: { anchor: RefObject<HTMLElement | null> }) {
       if (still) draw(0);
     });
     resize.observe(canvas);
-    if (anchor.current) resize.observe(anchor.current);
+    if (owl?.current) resize.observe(owl.current);
     const seen = new IntersectionObserver(([entry]) => {
       visible = entry?.isIntersecting ?? true;
       if (visible) start();
@@ -288,7 +311,7 @@ export function DotOwl({ anchor }: { anchor: RefObject<HTMLElement | null> }) {
       window.removeEventListener("pointermove", onMove);
       document.documentElement.removeEventListener("pointerleave", onLeave);
     };
-  }, [anchor]);
+  }, [owl]);
 
-  return <canvas className="dot-owl" ref={ref} aria-hidden="true" />;
+  return <canvas className="dots" ref={ref} aria-hidden="true" />;
 }

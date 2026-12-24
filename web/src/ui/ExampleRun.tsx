@@ -1,7 +1,6 @@
 // ExampleRun plays a build from push to Passed, over and over: the strip
 // fills, lint and test run side by side, the log arrives line by line. The
-// landing page shows it to visitors; the sign-in pages play it behind the
-// form, two of them, one ahead of the other by offset milliseconds.
+// landing page shows it to visitors.
 
 import { useEffect, useState } from "react";
 
@@ -10,8 +9,8 @@ import { fmtDuration, trigger } from "../lib/format";
 import { t } from "../lib/i18n";
 import { Pill, Strip } from "./parts";
 
-export function ExampleRun({ offset = 0 }: { offset?: number }) {
-  const [clock, setClock] = useState({ ms: offset % CYCLE_MS, run: Math.floor(offset / CYCLE_MS) });
+export function ExampleRun() {
+  const [clock, setClock] = useState({ ms: 0, run: 0 });
   useEffect(() => {
     let last = performance.now();
     const id = setInterval(() => {
