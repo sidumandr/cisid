@@ -7,6 +7,7 @@ import { useSearchParams } from "react-router";
 
 import { getJSON, request } from "../lib/api";
 import { openDialog } from "../lib/dialog";
+import { CONNECT_PROBLEMS, connectURL } from "../lib/forges";
 import { ago, forgeName } from "../lib/format";
 import { N_, t } from "../lib/i18n";
 import type { ForgeAccount, ForgesInfo } from "../lib/types";
@@ -19,14 +20,6 @@ const TOKEN_HINTS: Record<string, string> = {
   gitlab: N_("A personal access token (Preferences, Access tokens) with the api scope."),
   gitea: N_("An access token (Settings, Applications) that may read repositories and the user, and write commit statuses."),
   forgejo: N_("An access token (Settings, Applications) that may read repositories and the user, and write commit statuses."),
-};
-
-// CONNECT_PROBLEMS explain why connecting by OAuth came back here.
-const CONNECT_PROBLEMS: Record<string, string> = {
-  failed: N_("Connecting did not work. Try again, or connect with a token."),
-  denied: N_("The forge did not give access, so nothing was connected."),
-  unavailable: N_("Connecting by OAuth is not set up for this forge here: connect with a token."),
-  expired: N_("That took too long, or started in another tab. Try again."),
 };
 
 export function ForgeAccounts() {
@@ -98,7 +91,7 @@ export function ForgeAccounts() {
               <div role="cell" className="muted">{a ? ago(a.created_at) : "-"}</div>
               <div role="cell" className="right row-actions">
                 {a ? <button className="text-action danger" type="button" onClick={() => disconnect(a)}>{t("Disconnect")}</button> : <>
-                  {f.oauth ? <a className="text-action" href={`/auth/${f.forge}/connect?next=${encodeURIComponent("/account")}`}>{t("Connect")}</a> : null}
+                  {f.oauth ? <a className="text-action" href={connectURL(f.forge, "/account")}>{t("Connect")}</a> : null}
                   <button className="text-action" type="button" onClick={() => withToken(f.forge)}>{f.oauth ? t("Use a token") : t("Connect with a token")}</button>
                 </>}
               </div>

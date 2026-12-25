@@ -2,10 +2,11 @@
 // latest jobs, and connects new ones.
 
 import { useCallback, useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { connectRepo } from "../lib/actions";
 import { getJSON } from "../lib/api";
+import { CONNECT_PROBLEMS } from "../lib/forges";
 import { ago, repoPath, trigger } from "../lib/format";
 import { t } from "../lib/i18n";
 import type { Job, RepositoryInfo } from "../lib/types";
@@ -60,6 +61,7 @@ export function Repos() {
   const [jobs, setJobs] = useState<Job[] | null>(null);
   const [connected, setConnected] = useState<RepositoryInfo[]>([]);
   const [failure, setFailure] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
 
   const load = useCallback(async () => {
     try {
@@ -90,17 +92,24 @@ export function Repos() {
         (failing.length ? t("{n} failing now: {names}.", { n: failing.length, names: failing.map((r) => r.repo).join(", ") }) : t("None failing now."));
   }
 
-  async function connect() {
-    const made = await connectRepo();
+  const connect = useCallback(async (problem?: string) => {
+    const made = await connectRepo(problem);
     if (made) navigate(repoPath(made.repo));
-  }
+  }, [navigate]);
+  // Back from connecting an account (CONNECT_REPO): on with the repository.
+  useEffect(() => {
+    if (!params.has("add")) return;
+    const problem = CONNECT_PROBLEMS[params.get("connect") ?? ""];
+    setParams({}, { replace: true });
+    void connect(problem && t(problem));
+  }, [params, setParams, connect]);
 
   let rows;
   if (failure) rows = <ErrorNote text={t("Couldn't load repositories: {reason}", { reason: failure })} onRetry={load} />;
   else if (!jobs) rows = <><HeaderRow /><Skeleton grid="repos-grid" rows={3} /></>;
   else if (repos.length === 0) {
     rows = (
-      <Note action={<button className="text-action" type="button" onClick={connect}>{t("Connect a repository")}</button>}>
+      <Note action={<button className="text-action" type="button" onClick={() => void connect()}>{t("Connect a repository")}</button>}>
         {t("No repositories yet. Connect one, or point a forge's webhook at /webhooks/github (or gitea, forgejo, gitlab, bitbucket).")}
       </Note>
     );
@@ -132,7 +141,7 @@ export function Repos() {
   return (
     <>
       <Header title={t("Repositories")} lede={lede}
-        actions={<button className="btn primary" type="button" onClick={connect}>{t("Connect a repository")}</button>} />
+        actions={<button className="btn primary" type="button" onClick={() => void connect()}>{t("Connect a repository")}</button>} />
       <div className="table" role="table" aria-label={t("Repositories")}>{rows}</div>
     </>
   );

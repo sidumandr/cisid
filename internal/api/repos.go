@@ -122,12 +122,12 @@ func (a *ReposAPI) connect(w http.ResponseWriter, r *http.Request) {
 	ctx, via := a.userAccess(r.Context(), r, repo)
 	info, err := a.forges.Repository(ctx, repo)
 	if err != nil {
-		a.resolveError(w, r, err)
+		a.resolveError(w, r, err, via != nil)
 		return
 	}
 	head, err := a.forges.BranchHead(ctx, repo, info.DefaultBranch)
 	if err != nil {
-		a.resolveError(w, r, err)
+		a.resolveError(w, r, err, via != nil)
 		return
 	}
 	// A pipeline that cannot be read now is not a reason to refuse: only
@@ -213,9 +213,12 @@ func (a *ReposAPI) userAccess(ctx context.Context, r *http.Request, repo string)
 	return forge.WithAccess(ctx, name, token), &id
 }
 
-// resolveError answers a failure to look a repository up on its forge.
-func (a *ReposAPI) resolveError(w http.ResponseWriter, r *http.Request, err error) {
+// resolveError answers a failure to look a repository up on its forge, with
+// the caller's own access to it or the server's.
+func (a *ReposAPI) resolveError(w http.ResponseWriter, r *http.Request, err error, own bool) {
 	switch {
+	case errors.Is(err, forge.ErrNotFound) && own:
+		writeError(w, http.StatusNotFound, "repository not found, or your account on its forge cannot see it")
 	case errors.Is(err, forge.ErrNotFound):
 		writeError(w, http.StatusNotFound, "repository not found, or private and the server's token for its forge cannot see it")
 	case errors.Is(err, forge.ErrUnknownForge):

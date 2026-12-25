@@ -199,6 +199,16 @@ func TestConnectAForgeByOAuth(t *testing.T) {
 
 	rec = cb("code=stale")
 	assert.Equal(t, "/account?connect=failed", rec.Header().Get("Location"))
+
+	// From the dialog that connects a repository, whose address has a query.
+	req = httptest.NewRequest(http.MethodGet, "/auth/gitea/connect?next="+url.QueryEscape("/repos?add=1"), nil)
+	req.AddCookie(session)
+	rec = send(h, req)
+	to, err = url.Parse(rec.Header().Get("Location"))
+	require.NoError(t, err)
+	state, oauthC = to.Query().Get("state"), rec.Result().Cookies()[0]
+	assert.Equal(t, "/repos?add=1&connected=gitea", cb("code=good").Header().Get("Location"))
+	assert.Equal(t, "/repos?add=1&connect=denied", cb("error=access_denied").Header().Get("Location"))
 }
 
 func TestConnectARepositoryWithOnesOwnAccess(t *testing.T) {
@@ -231,4 +241,8 @@ func TestConnectARepositoryWithOnesOwnAccess(t *testing.T) {
 	rec = as(h, ilhan, http.MethodPost, "/api/repos", `{"repo":"sidumandr/biopotan","poll":true}`, true)
 	require.Equal(t, http.StatusCreated, rec.Code)
 	assert.NotNil(t, repos.repos["sidumandr/biopotan"].ViaUserID, "his access is used for any repository of the forge he connected")
+
+	rec = as(h, ilhan, http.MethodPost, "/api/repos", `{"repo":"sidumandr/missing","poll":true}`, true)
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+	assert.Contains(t, rec.Body.String(), "your account on its forge cannot see it", "it was his access that did not find it")
 }

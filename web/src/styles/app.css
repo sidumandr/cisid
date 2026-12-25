@@ -302,6 +302,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 select { font: inherit; }
 
 /* ---------- sign-in through a forge ---------- */
+dialog .connect-problem { margin-bottom: 12px; color: var(--negative); }
 .providers { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
 .btn.provider { flex: 1 1 auto; justify-content: center; gap: 10px; text-decoration: none; }
 .toolbar-actions { display: flex; gap: 8px; }
@@ -608,6 +609,9 @@ dialog p { margin: 0 0 20px; color: var(--muted); }
 .select > span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .select svg { color: var(--muted); transition: transform 150ms ease; }
 .select[aria-expanded="true"] svg { transform: rotate(180deg); }
+.combo input { padding-right: 34px; text-overflow: ellipsis; }
+.combo > svg { position: absolute; top: 50%; right: 10px; translate: 0 -50%; color: var(--muted); pointer-events: none; transition: transform 150ms ease; }
+.combo[data-open] > svg { transform: rotate(180deg); }
 .dropdown-list {
   position: fixed;
   z-index: 50;
@@ -620,6 +624,8 @@ dialog p { margin: 0 0 20px; color: var(--muted); }
 }
 .dropdown-list:focus { outline: none; }
 .dropdown-list li { padding: 8px 10px; border-radius: 6px; overflow-wrap: anywhere; cursor: var(--cursor-pointer); }
+.combo .dropdown-list li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.option-note { flex: none; color: var(--muted); font-size: var(--fs-small); font-weight: 400; }
 .dropdown-list li[data-active] { background: color-mix(in srgb, var(--text) 10%, transparent); }
 .dropdown-list [role="option"][aria-selected="true"] { color: var(--accent-text); font-weight: 600; }
 @keyframes drop-in { from { opacity: 0; transform: translateY(-4px); } }
@@ -716,6 +722,6 @@ dialog p { margin: 0 0 20px; color: var(--muted); }
 
 @media (prefers-reduced-motion: reduce) {
   .seg[data-state="running"] .seg-bar { animation: none; }
-  .btn, .rail-item, .select svg { transition: none; }
+  .btn, .rail-item, .select svg, .combo > svg { transition: none; }
   .dropdown-list { animation: none; }
 }

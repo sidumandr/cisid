@@ -11,6 +11,12 @@ export interface Option {
   label: string;
 }
 
+// Suggestion is a value to pick, with a word about it shown beside it.
+export interface Suggestion {
+  value: string;
+  note?: string;
+}
+
 export interface Field {
   name: string;
   label: string;
@@ -21,8 +27,8 @@ export interface Field {
   options?: (string | Option)[];
   multiline?: boolean;
   autocomplete?: string;
-  // suggestions offers values to pick from while typing.
-  suggestions?: string[];
+  // suggestions makes the field a list to pick from, narrowed by typing.
+  suggestions?: Suggestion[];
 }
 
 export type Values = Record<string, string>;

@@ -4,6 +4,8 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from "react";
 
+import type { Suggestion } from "../lib/dialog";
+
 export interface Choice {
   value: string;
   label: string;
@@ -143,10 +145,12 @@ export function Select({ id, value, choices, onChange, buttonRef }: {
   );
 }
 
+// Combo opens on a press or an arrow key with every suggestion, the chosen
+// one marked, and narrows them while one types; any other text is fine too.
 export function Combo({ id, value, suggestions, onChange, placeholder, inputRef }: {
   id: string;
   value: string;
-  suggestions: string[];
+  suggestions: Suggestion[];
   onChange: (value: string) => void;
   placeholder?: string;
   inputRef?: (el: HTMLInputElement | null) => void;
@@ -156,17 +160,21 @@ export function Combo({ id, value, suggestions, onChange, placeholder, inputRef 
   const list = useRef<HTMLUListElement | null>(null);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
+  // Whether the text was typed since the list opened, and so narrows it.
+  const [typed, setTyped] = useState(false);
   const [at, setAt] = useState<Placement | null>(null);
   const refs = useRef([input, list]).current;
   const close = useRef(() => setOpen(false)).current;
   useDismiss(open, refs, close);
 
   const q = value.trim().toLowerCase();
-  const shown = suggestions.filter((s) => s.toLowerCase().includes(q) && s !== value).slice(0, 50);
+  const shown = typed ? suggestions.filter((s) => s.value.toLowerCase().includes(q)) : suggestions;
   const visible = open && at !== null && shown.length > 0;
   const show = () => {
     if (!input.current) return;
     setAt(place(input.current));
+    setTyped(false);
+    setActive(suggestions.findIndex((s) => s.value === value));
     setOpen(true);
   };
   useLayoutEffect(() => { if (visible && active >= 0) keepInView(list.current, active); }, [visible, active]);
@@ -188,7 +196,7 @@ export function Combo({ id, value, suggestions, onChange, placeholder, inputRef 
       setActive((i) => (e.key === "ArrowDown" ? Math.min(last, i + 1) : Math.max(0, i - 1)));
     } else if (e.key === "Enter" && visible && active >= 0) {
       e.preventDefault(); // picks the suggestion instead of sending the form
-      pick(shown[active]!);
+      pick(shown[active]!.value);
     } else if (e.key === "Escape" && visible) {
       e.stopPropagation(); // closes the list, not the dialog around it
       e.preventDefault();
@@ -199,24 +207,26 @@ export function Combo({ id, value, suggestions, onChange, placeholder, inputRef 
   };
 
   return (
-    <div className="dropdown">
+    <div className="dropdown combo" data-open={visible || undefined}>
       <input
         id={id} type="text" role="combobox" autoComplete="off" spellCheck={false} value={value} placeholder={placeholder}
         aria-autocomplete="list" aria-expanded={visible} aria-controls={visible ? listID : undefined}
         aria-activedescendant={visible && active >= 0 ? `${listID}-${active}` : undefined}
         ref={(el) => { input.current = el; inputRef?.(el); }}
-        onChange={(e) => { onChange(e.target.value); setActive(-1); show(); }}
-        onFocus={show} onClick={show} onKeyDown={onKey}
+        onChange={(e) => { onChange(e.target.value); show(); setTyped(true); setActive(-1); }}
+        onClick={() => { if (!visible) show(); }} onKeyDown={onKey}
       />
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M7 10l5 5 5-5" /></svg>
       {visible ? (
         <ul id={listID} ref={list} role="listbox" className="dropdown-list glass" aria-labelledby={id} style={placementStyle(at)}>
           {shown.map((s, i) => (
             <li
-              key={s} id={`${listID}-${i}`} role="option" aria-selected={i === active}
+              key={s.value} id={`${listID}-${i}`} role="option" aria-selected={s.value === value}
               data-active={i === active || undefined} onPointerEnter={() => setActive(i)}
-              onPointerDown={(e) => e.preventDefault()} onClick={() => pick(s)}
+              onPointerDown={(e) => e.preventDefault()} onClick={() => pick(s.value)}
             >
-              {s}
+              <span>{s.value}</span>
+              {s.note ? <span className="option-note">{s.note}</span> : null}
             </li>
           ))}
         </ul>
